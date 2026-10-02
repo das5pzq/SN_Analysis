@@ -141,48 +141,38 @@ def get_adjusted_test_loader(batch_size=64):
 
 test_loader = get_adjusted_test_loader(batch_size=BATCH_SIZE)
 
-class ResidualConnection(nn.Module):
-    def __init__(self, input_dim, hidden_dim):
-        super().__init__()
-        self.fc1 = nn.Linear(input_dim, hidden_dim)
-        self.fc2 = nn.Linear(hidden_dim, hidden_dim)
+class ResidualBlock(nn.Module):
+    def __init__(self, in_features, out_features):
+        super(ResidualBlock, self).__init__()
+        self.linear1 = nn.Linear(in_features, out_features)
         self.relu = nn.ReLU()
-        self.bn1 = nn.BatchNorm1d(hidden_dim)  
-        self.bn2 = nn.BatchNorm1d(hidden_dim)
-        
-        if input_dim != hidden_dim:
-            self.proj = nn.Linear(input_dim, hidden_dim)
-        else:
-            self.proj = None
+        self.linear2 = nn.Linear(out_features, out_features)
+
+        self.shortcut = nn.Identity() if in_features == out_features else nn.Linear(in_features, out_features)
 
     def forward(self, x):
         residual = x
-        if self.proj is not None:
-            residual = self.proj(x)
-        
-        out = self.relu(self.bn1(self.fc1(x)))
-        out = self.fc2(out)
-        out = self.relu(self.bn2(out) + residual)
+        out = self.linear1(x)
+        out = self.relu(out)
+        out = self.linear2(out)
+        out += self.shortcut(residual) 
+        out = self.relu(out) 
         return out
 
-
-
 class ParticleClassifier(nn.Module):
-    def __init__(self, input_dim=N_FEATS, hidden_dims=(512, 256, 128), dropout=0.3, n_layers=None):
-        super().__init__()
-        if n_layers is None:
-            n_layers = len(hidden_dims)
-        
-        self.layers = nn.ModuleList()
-        for i in range(n_layers):
-            self.layers.append(ResidualConnection(input_dim if i == 0 else hidden_dims[i-1], hidden_dims[i]))
-        
-        self.output = nn.Linear(hidden_dims[-1], 1)
+        def __init__(self, input_size, hidden_sizes,):
+            super(ParticleClassifier, self).__init__()
+            layers = []
+            current_in_features = input_size
+            for hidden_size in hidden_sizes:
+                layers.append(ResidualBlock(current_in_features, hidden_size))
+                current_in_features = hidden_size
+            layers.append(nn.Linear(current_in_features, 1))
 
-    def forward(self, x):
-        for layer in self.layers:
-            x = layer(x)
-        return self.output(x)
+            self.net = nn.Sequential(*layers)
+
+        def forward(self, x):
+            return self.net(x)
 
 def count_parameters(model):
     total = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -228,7 +218,7 @@ def objective(trial):
     
     print(f"Training with params: {params}")
 
-    model = ParticleClassifier(input_dim=N_FEATS, hidden_dims=params['hidden_dims'], n_layers=params['n_layers']).to(device)
+    model = ParticleClassifier(input_size=N_FEATS, hidden_sizes=params['hidden_dims']).to(device)
 
     criterion = nn.BCEWithLogitsLoss()
 
@@ -239,7 +229,7 @@ def objective(trial):
                             eps=params['epsilon'])
 
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode='min', factor=0.5, patience=params['patience'], verbose=False
+        optimizer, mode='min', factor=0.5, patience=params['patience']
     )
     
     train_loader_trial = DataLoader(train_ds, batch_size=params['batch_size'], shuffle=True)
@@ -311,7 +301,6 @@ study = optuna.create_study(
         min_resource=1,
         max_resource=100,
         reduction_factor=3,
-        min_early_stopping_rate=0
     ),
     storage="sqlite:///dimuon_classifier.db",
     load_if_exists=True
@@ -341,14 +330,13 @@ for key, value in trial.params.items():
 best_params = study.best_params
 print(f"\nBest parameters: {best_params}")
 
-# Reconstruct hidden_dims tuple from individual parameters
 best_n_layers = best_params.get('n_layers', 3)
 best_hidden_dims = tuple(best_params.get(f'hidden_{i}', 128) for i in range(best_n_layers))
 if not best_hidden_dims:
     best_hidden_dims = (512, 256, 128)
     best_n_layers = 3
 
-model = ParticleClassifier(input_dim=N_FEATS, hidden_dims=best_hidden_dims, n_layers=best_n_layers).to(device)
+model = ParticleClassifier(input_size=N_FEATS, hidden_sizes=best_hidden_dims).to(device)
 
 print(f"🧮 Trainable parameters: {count_parameters(model):,}")
 
