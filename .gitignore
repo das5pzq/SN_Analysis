@@ -1,2 +1,15 @@
 *.root
 *.npy
+
+__pycache__/
+*.pyc
+
+logs/
+models/
+figures/
+*.pth
+*.png
+*.joblib
+*.npz
+*.out
+*.err
