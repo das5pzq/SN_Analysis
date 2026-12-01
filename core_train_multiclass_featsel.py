@@ -30,7 +30,7 @@ from sklearn.metrics import (
 
 import pca_classifier
 from classifier_26 import DATASETS
-from pca import SEED, identify_columns
+from pca import SEED, complete_feature_names, identify_columns
 
 
 # -------------------------
@@ -49,7 +49,7 @@ class TrainConfig:
     standardize: bool = True
     hidden_dim: int = 512
     num_layers: int = 4
-    dropout_rate: float = 0.3
+    dropout_rate: float = 0.1
     flat: bool = False          # constant-width layers (no halving)
     num_workers: int = 0
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
@@ -301,7 +301,7 @@ class ParticleClassifierMulticlass(nn.Module):
         num_classes: int,
         hidden_dim: int = 512,
         num_layers: int = 4,
-        dropout_rate: float = 0.3,
+        dropout_rate: float = 0.1,
         flat: bool = False,   # True = constant width; False = halve each layer
     ):
         super().__init__()
@@ -311,8 +311,8 @@ class ParticleClassifierMulticlass(nn.Module):
 
         for _ in range(num_layers):
             layers.append(nn.Linear(in_dim, h))
-            layers.append(nn.ReLU())
             layers.append(nn.BatchNorm1d(h))
+            layers.append(nn.ReLU())
             layers.append(nn.Dropout(dropout_rate))
             in_dim = h
             if not flat:
@@ -914,6 +914,35 @@ RESULTS_DIR = OUT_DIR / "results"
 MODEL_PATH = _ROOT / "best_core_train_raw_mass_weighted.pth"
 RUN_NAME = "core_train_raw_mass_weighted"
 INPUT_MODE = "raw_mass_windows"
+# Names to train on, in this order. Delete entries to drop columns.
+FEATURES = (
+    "dimuon y",
+    "dimuon eta",
+    "dimuon E",
+    "dimuon pz",
+    "dimuon mass",
+    "theta pos",
+    "theta neg",
+    "opening angle",
+    "dpt",
+    "dimuon mT",
+    "muon E pos",
+    "muon E neg",
+    "x pos st1",
+    "x neg st1",
+    "px pos st1",
+    "px neg st1",
+    "dz vtx",
+    "deltaR",
+    "dimuon pt",
+    "xF",
+    "x1",
+    "x2",
+    "cos theta",
+    "phi",
+    "z pos vtx",
+    "z neg vtx",
+)
 
 
 def load_shared_pcs() -> Dict[str, Any]:
@@ -931,20 +960,26 @@ def load_shared_pcs() -> Dict[str, Any]:
         np.asarray(np.load(_ROOT / path, mmap_mode="r")[:20_000])
         for _, path in DATASETS
     ]
-    feature_names, _ = identify_columns(probe)
+    feature_names = complete_feature_names(identify_columns(probe)[0])
     del probe
     raw = [np.load(_ROOT / path).astype(np.float32) for _, path in DATASETS]
     for (name, path), sample in zip(DATASETS, raw):
         print(f"{name:15s} {path.name:55s} {sample.shape}")
-    i_mass = feature_names.index("dimuon mass")
-    print(f"Mass column index: {i_mass} ({feature_names[i_mass]})")
+    missing = [name for name in FEATURES if name not in feature_names]
+    if missing:
+        raise RuntimeError(f"Unknown features {missing}. Known: {feature_names}")
+    cols = [feature_names.index(name) for name in FEATURES]
+    i_mass_full = feature_names.index("dimuon mass")
+    print(f"Training features ({len(cols)}): {', '.join(FEATURES)}")
 
     y_all = np.concatenate(
         [np.full(len(block), i, dtype=np.int64) for i, block in enumerate(raw)]
     )
     x_all = np.vstack(raw).astype(np.float32)
     del raw
-    mass_all = x_all[:, i_mass].copy()
+    mass_all = x_all[:, i_mass_full].copy()
+    x_all = x_all[:, cols]
+    i_mass = cols.index(i_mass_full) if i_mass_full in cols else -1
     print(f"Using every event (no equal-count downsampling): {np.bincount(y_all).tolist()}")
 
     x_trainval, x_test, y_trainval, y_test, mass_trainval, mass_test = train_test_split(
@@ -963,8 +998,8 @@ def load_shared_pcs() -> Dict[str, Any]:
     # x_train, input_names = pc.append_mass_windows(x_train, mass_train, feature_names)
     # x_val, _ = pc.append_mass_windows(x_val, mass_val, feature_names)
     # x_test, _ = pc.append_mass_windows(x_test, mass_test, feature_names)
-    input_names = list(feature_names)
-    print(f"Input mode: {INPUT_MODE}  n_in={x_train.shape[1]}  (raw columns only)")
+    input_names = list(FEATURES)
+    print(f"Input mode: {INPUT_MODE}  n_in={x_train.shape[1]}")
     n_per = int(np.bincount(y_train).min())
     print(f"Training set keeps all events ({len(y_train):,} total; min class {n_per:,})")
 

@@ -589,6 +589,7 @@ def main():
     save_correlation_by_class(standardized, labels, feature_names)
     save_between_fraction(between_frac, explained, feat_between_frac, feature_names, pc_ticks)
     save_feature_overview(drawn, labels, feature_names)
+    save_pc_distributions(scores, labels)
     save_within_class_scree(within_cum, labels)
     save_within_class_loadings(
         within_components, within_explained, within_k95, labels, feature_names
@@ -1476,6 +1477,47 @@ def save_pc_component_catalog(pc_long):
         ax.text(0.02, y, line, fontsize=8.5, va="top", family="monospace")
         y -= step
     fig.savefig(OUT_DIR / "pca_component_labels.png", dpi=160)
+    plt.close(fig)
+
+
+def save_pc_distributions(scores, labels):
+    """Overlaid class densities, one panel per principal component."""
+    n_pc = scores[0].shape[1]
+    n_cols = 3
+    n_rows = int(np.ceil(n_pc / n_cols))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(14.5, 3.2 * n_rows))
+    rng = np.random.default_rng(SEED + 778)
+    axes_flat = axes.ravel()
+    for j in range(n_pc):
+        ax = axes_flat[j]
+        for name, block in zip(labels, scores):
+            col = block[:, j]
+            take = rng.choice(len(col), size=min(HIST_SUBSAMPLE, len(col)), replace=False)
+            ax.hist(
+                col[take],
+                bins=45,
+                density=True,
+                histtype="step",
+                lw=1.4,
+                alpha=0.9,
+                color=COLORS[name],
+                label=name if j == 0 else None,
+            )
+        ax.set_title(f"PC{j + 1}", fontsize=9)
+        ax.tick_params(labelsize=7)
+        ax.grid(True, alpha=0.2, lw=0.5)
+    for ax in axes_flat[n_pc:]:
+        ax.axis("off")
+    handles = [Line2D([0], [0], color=COLORS[n], lw=2, label=n) for n in labels]
+    fig.legend(handles=handles, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.01))
+    fig.suptitle(
+        "Principal-component distributions by class (equal draw)",
+        y=1.02,
+        fontsize=13,
+        fontweight="semibold",
+    )
+    fig.tight_layout()
+    fig.savefig(OUT_DIR / "pca_pc_distributions.png", dpi=160)
     plt.close(fig)
 
 

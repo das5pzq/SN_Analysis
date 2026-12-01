@@ -55,8 +55,12 @@ def test_class_weights_follow_inverse_frequency():
 
 def test_default_mlp_is_a_plain_classifier():
     model = pca_classifier.ClassifierMLP(12, pca_classifier.N_CLASSES)
-    allowed = (torch.nn.Linear, torch.nn.BatchNorm1d, torch.nn.GELU, torch.nn.Dropout)
+    allowed = (torch.nn.Linear, torch.nn.BatchNorm1d, torch.nn.ReLU, torch.nn.Dropout)
     assert all(isinstance(module, allowed) for module in model.net)
+    hidden_blocks = list(model.net)[:-1]
+    block = (torch.nn.Linear, torch.nn.BatchNorm1d, torch.nn.ReLU, torch.nn.Dropout)
+    for start in range(0, len(hidden_blocks), 4):
+        assert tuple(type(module) for module in hidden_blocks[start:start + 4]) == block
     linears = [module for module in model.net if isinstance(module, torch.nn.Linear)]
     assert [module.out_features for module in linears[:-1]] == list(pca_classifier.HIDDEN)
     assert linears[-1].out_features == pca_classifier.N_CLASSES

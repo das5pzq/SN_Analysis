@@ -19,10 +19,8 @@ Uses the same four tuned samples as pca.py (no compact MC / comb-target):
     validation set, and stop after EARLY_STOP_PATIENCE epochs without
     an improvement. The previous run restored the lowest weighted loss,
     which was a worse macro-F1 than the peak near epoch 30.
-  - a plain MLP, hidden widths 64 then 32, with batch norm, GELU, and dropout.
-    The head emits logits. No residual connections. The deeper residual net
-    with dropout 0 kept fitting the training set after validation loss had
-    bottomed near epoch 40.
+  - the core_train MLP: widths 512, 256, 128, 64. Each block is
+    Linear, BatchNorm, ReLU, Dropout(0.1). The head emits logits.
   - per-mass DY efficiency + DY threshold tuning at eval time.
   - AdamW with one cosine decay over the run. Warm restarts reheated the
     learning rate, and validation loss stepped up after each restart.
@@ -77,8 +75,8 @@ WEIGHT_DECAY = 1e-3
 NUM_EPOCHS = 200
 ETA_MIN = 1e-6
 EARLY_STOP_PATIENCE = 20
-HIDDEN = (64, 32)
-DROPOUT = 0.2
+HIDDEN = (512, 256, 128, 64)
+DROPOUT = 0.1
 VAL_METRIC_N = None  # full validation set; None skips the stratified subsample
 DY_THRESHOLD_GRID = tuple(np.arange(0.10, 0.90, 0.05))
 THRESHOLDS = (0.3, 0.5, 0.7, 0.8, 0.9)
@@ -121,7 +119,7 @@ def append_mass_windows(
 
 
 class ClassifierMLP(nn.Module):
-    """Feed-forward classifier. The last layer is logits, with no skip paths."""
+    """Same stack as ParticleClassifierMulticlass. The last layer is logits."""
 
     def __init__(self, n_in, n_classes, hidden=HIDDEN, dropout=DROPOUT):
         super().__init__()
@@ -132,7 +130,7 @@ class ClassifierMLP(nn.Module):
                 (
                     nn.Linear(width, h),
                     nn.BatchNorm1d(h),
-                    nn.GELU(),
+                    nn.ReLU(),
                     nn.Dropout(dropout),
                 )
             )
