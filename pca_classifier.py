@@ -15,10 +15,10 @@ Uses the same four tuned samples as pca.py (no compact MC / comb-target):
     training split, so each class has the same total weight. Validation loss
     stays an unweighted mean. A Drell-Yan-only upweight called J/psi and psi'
     events Drell-Yan.
-  - keep the epoch with the best validation macro-F1, scored on the full
-    validation set, and stop after EARLY_STOP_PATIENCE epochs without
-    an improvement. The previous run restored the lowest weighted loss,
-    which was a worse macro-F1 than the peak near epoch 30.
+  - run all NUM_EPOCHS, then restore the epoch with the best validation
+    macro-F1, scored on the full validation set. The previous run restored
+    the lowest weighted loss, which was a worse macro-F1 than the peak
+    near epoch 30.
   - the core_train MLP: widths 512, 256, 128, 64. Each block is
     Linear, BatchNorm, ReLU, Dropout(0.1). The head emits logits.
   - per-mass DY efficiency + DY threshold tuning at eval time.
@@ -26,6 +26,7 @@ Uses the same four tuned samples as pca.py (no compact MC / comb-target):
     learning rate, and validation loss stepped up after each restart.
 """
 
+import csv
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -74,12 +75,14 @@ LR = 1e-3
 WEIGHT_DECAY = 1e-3
 NUM_EPOCHS = 200
 ETA_MIN = 1e-6
-EARLY_STOP_PATIENCE = 20
 HIDDEN = (512, 256, 128, 64)
 DROPOUT = 0.1
 VAL_METRIC_N = None  # full validation set; None skips the stratified subsample
 DY_THRESHOLD_GRID = tuple(np.arange(0.10, 0.90, 0.05))
 THRESHOLDS = (0.3, 0.5, 0.7, 0.8, 0.9)
+# 0.00 keeps every argmax assignment. Higher rows keep events whose winning
+# class probability is at least that working point.
+WP_THRESHOLDS = (0.0, 0.3, 0.5, 0.7, 0.9)
 CLF_DIR = Path("figures") / "classifier_ce"
 TRAIN_DIR = CLF_DIR / "training"
 INFERENCE_DIR = CLF_DIR / "inference"
@@ -261,7 +264,6 @@ def train_one_mlp(
     history = []
     best_f1 = -1.0
     best_state = None
-    epochs_since_best = 0
 
     for epoch in range(1, NUM_EPOCHS + 1):
         model.train()
@@ -311,15 +313,6 @@ def train_one_mlp(
         if val_macro_f1 > best_f1:
             best_f1 = val_macro_f1
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-            epochs_since_best = 0
-        else:
-            epochs_since_best += 1
-            if epochs_since_best >= EARLY_STOP_PATIENCE:
-                print(
-                    f"  stopping at epoch {epoch}: validation macro-F1 has not "
-                    f"improved for {EARLY_STOP_PATIENCE} epochs"
-                )
-                break
 
     if best_state is not None:
         model.load_state_dict(best_state)
@@ -406,6 +399,60 @@ def report_thresholds(y_true, proba):
                 f"{thresh:<12.1f} {accuracy:<12.2f} {precision:<12.2f} "
                 f"{recall:<12.2f} {f1:<12.2f} {purity:<12.2f}"
             )
+
+
+def precision_vs_wp(y_true, proba, thresholds=WP_THRESHOLDS):
+    """Per-class precision on events whose winning probability is at least WP.
+
+    The event's predicted class is the argmax. Threshold 0 keeps every event.
+    """
+    y_true = np.asarray(y_true)
+    proba = np.asarray(proba)
+    pred = proba.argmax(axis=1)
+    winning = proba.max(axis=1)
+    table = []
+    for wp in thresholds:
+        kept = winning >= wp
+        scores = []
+        for i in range(proba.shape[1]):
+            chosen = kept & (pred == i)
+            scores.append(float((y_true[chosen] == i).mean()) if chosen.any() else float("nan"))
+        table.append((float(wp), scores))
+    return table
+
+
+def report_precision_vs_wp(y_true, proba, path=None, thresholds=WP_THRESHOLDS):
+    """Print precision vs threshold WP and save the same rows to CSV."""
+    table = precision_vs_wp(y_true, proba, thresholds)
+    headers = ["Threshold WP"] + [f"{name} precision" for name in CLASS_NAMES]
+    labels = ["0.00 (plain argmax)" if wp <= 0 else f"{wp:.2f}" for wp, _ in table]
+    cells = [
+        ["nan" if score != score else f"{score:.3f}" for score in scores]
+        for _, scores in table
+    ]
+    widths = [max(len(headers[0]), *(len(label) for label in labels))]
+    for j, header in enumerate(headers[1:]):
+        widths.append(max(len(header), *(len(row[j]) for row in cells)))
+
+    def line(parts):
+        return "  ".join(part.ljust(width) for part, width in zip(parts, widths)).rstrip()
+
+    print("\nPrecision vs threshold WP (kept when the winning probability is at least WP):")
+    print(line(headers))
+    for label, row in zip(labels, cells):
+        print(line([label, *row]))
+
+    out = RESULTS_DIR / "precision_vs_wp.csv" if path is None else Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["threshold_wp", *headers[1:]])
+        for wp, scores in table:
+            writer.writerow(
+                [f"{wp:.2f}", *["nan" if score != score else f"{score:.6f}" for score in scores]]
+            )
+    print(f"Wrote {out.resolve()}")
+    return table
 
 
 def save_training_curves(history):
@@ -971,6 +1018,7 @@ def main():
     print(f"Wrote training figures to {TRAIN_DIR.resolve()}")
     print(f"Wrote inference figures to {INFERENCE_DIR.resolve()}")
     print(f"Wrote results to {RESULTS_DIR.resolve()}")
+    report_precision_vs_wp(y_test, proba_test)
 
 
 if __name__ == "__main__":

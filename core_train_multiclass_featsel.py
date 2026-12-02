@@ -1293,6 +1293,7 @@ def save_like_pca_classifier(splits: Dict[str, Any], trained: Dict[str, Any]) ->
     print(f"Wrote training figures to {TRAIN_DIR.resolve()}")
     print(f"Wrote inference figures to {INFERENCE_DIR.resolve()}")
     print(f"Wrote results to {RESULTS_DIR.resolve()}")
+    pc.report_precision_vs_wp(y_test, proba_test)
 
 
 def main():

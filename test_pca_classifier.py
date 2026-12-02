@@ -105,6 +105,39 @@ def test_mass_window_indicators_mark_named_windows():
     assert names[flags[3].argmax()] == "psi' 3.60-3.97"
 
 
+def test_precision_vs_wp_keeps_events_above_winning_probability(tmp_path):
+    """WP = 0 is plain argmax. A higher WP drops low-confidence predictions."""
+    y = np.array([0, 0, 1, 1])
+    proba = np.array(
+        [
+            [0.90, 0.10, 0.00, 0.00],
+            [0.60, 0.40, 0.00, 0.00],
+            [0.80, 0.15, 0.05, 0.00],
+            [0.05, 0.85, 0.05, 0.05],
+        ]
+    )
+    table = pca_classifier.precision_vs_wp(y, proba, (0.0, 0.7))
+    by_wp = dict(table)
+    assert np.allclose(by_wp[0.0][0], 2.0 / 3.0)
+    assert by_wp[0.0][1] == 1.0
+    assert np.isnan(by_wp[0.0][2])
+    assert np.allclose(by_wp[0.7][0], 0.5)
+    assert by_wp[0.7][1] == 1.0
+
+    out = tmp_path / "precision_vs_wp.csv"
+    saved = (pca_classifier.RESULTS_DIR, pca_classifier.CLASS_NAMES)
+    pca_classifier.RESULTS_DIR = tmp_path
+    pca_classifier.CLASS_NAMES = ["J/psi", "psi'", "Drell-Yan", "Combinatorial"]
+    try:
+        pca_classifier.report_precision_vs_wp(y, proba, out, (0.0, 0.7))
+    finally:
+        pca_classifier.RESULTS_DIR, pca_classifier.CLASS_NAMES = saved
+    lines = out.read_text().splitlines()
+    assert lines[0] == "threshold_wp,J/psi precision,psi' precision,Drell-Yan precision,Combinatorial precision"
+    assert lines[1].startswith("0.00,0.666667,1.000000,nan,nan")
+    assert lines[2].startswith("0.70,0.500000,1.000000,nan,nan")
+
+
 def test_append_mass_windows_keeps_raw_columns():
     x = np.arange(12, dtype=np.float32).reshape(2, 6)
     mass = np.array([3.2, 5.0], dtype=np.float32)
